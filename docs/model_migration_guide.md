@@ -44,7 +44,7 @@ The script also requires Clair3's internal modules (`shared.param_p`, `shared.pa
 
 ## Usage Examples
 
-Expected input directory structure — each model directory contains TF checkpoint files with `pileup` and `full_alignment` prefixes:
+Expected input directory structure - each model directory contains TF checkpoint files with `pileup` and `full_alignment` prefixes:
 
 ```
 <model_dir>/

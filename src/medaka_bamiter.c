@@ -8,7 +8,7 @@
 int read_bam(void *data, bam1_t *b) {
     mplp_data *aux = (mplp_data*) data;
     uint8_t *tag;
-    bool check_tag = (strcmp(aux->tag_name, "") != 0);
+    bool check_tag = (aux->tag_name[0] != '\0');
     bool have_rg = (aux->read_group != NULL);
     uint8_t *rg;
     char *rg_val;
@@ -58,22 +58,38 @@ int read_bam(void *data, bam1_t *b) {
 bam_fset* create_bam_fset(const char* fname, const char* fasta_path) {
     bam_fset* fset = xalloc(1, sizeof(bam_fset), "bam fileset");
     fset->fp = hts_open(fname, "rb");
-    hts_set_opt(fset->fp, CRAM_OPT_REFERENCE, fasta_path);
+    if (fset->fp == NULL) {
+        free(fset);
+        fprintf(stderr, "Failed to read .bam file '%s'.\n", fname);
+        return NULL;
+    }
+    if (fasta_path != NULL && fasta_path[0] != '\0') {
+        hts_set_opt(fset->fp, CRAM_OPT_REFERENCE, fasta_path);
+    }
     fset->idx = sam_index_load(fset->fp, fname);
     fset->hdr = sam_hdr_read(fset->fp);
-    if (fset->hdr == 0 || fset->idx == 0 || fset->fp == 0) {
+    if (fset->hdr == 0 || fset->idx == 0) {
         destroy_bam_fset(fset);
-        fprintf(stderr, "Failed to read .bam file '%s'.", fname);
-        return fset;
+        fprintf(stderr, "Failed to read .bam file '%s'.\n", fname);
+        return NULL;
     }
     return fset;
 }
 
 
-// Destory BAM file, index and header structures
+// Destroy BAM file, index and header structures
 void destroy_bam_fset(bam_fset* fset) {
-    hts_close(fset->fp);
-    hts_idx_destroy(fset->idx);
-    sam_hdr_destroy(fset->hdr);
+    if (fset == NULL) {
+        return;
+    }
+    if (fset->fp != NULL) {
+        hts_close(fset->fp);
+    }
+    if (fset->idx != NULL) {
+        hts_idx_destroy(fset->idx);
+    }
+    if (fset->hdr != NULL) {
+        sam_hdr_destroy(fset->hdr);
+    }
     free(fset);
 }

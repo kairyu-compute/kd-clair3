@@ -1,3 +1,26 @@
+# kd-clair3 (BorderCall) 0.1.0rc1
+
+`kd-clair3` (codename `BorderCall`) is Kairyu-DNA's portable Apple Silicon ARM64, Linux ARM64, and Linux x86_64 derivative of upstream [`HKU-BAL/Clair3`](https://github.com/HKU-BAL/Clair3) release `v2.0.6` (commit `aa4bb3773a54fe1e2ddad5b210dfe92f14945635`, BSD-3-Clause). Upstream `LICENSE.md` is preserved verbatim and all third-party components are audited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Key changes in kd-clair3
+
+- **Portable C and C++ builds across macOS ARM64, Linux ARM64, and Linux x86_64**: `build.py` and `Makefile` discover `htslib` through `pkg-config` or bundled `libhts.a`, compile in parallel (`-j4`) without requiring `setuptools` on Python 3.12+, avoid non-portable `-march=native` / `-mcpu=native` flags, and export `free_memory` cleanly in `preprocess/realign/{realigner,debruijn_graph}.cpp`.
+- **ARM64 NEON SSW realigner (`preprocess/realign/ssw_neon.h`)**: Translates the 18 SSE2 intrinsics in `ssw.c` to ARM64 NEON with exact alignment parity against x86_64 SSE2.
+- **Python 3.12+ compatibility and C pileup refinements**: `preprocess/CheckEnvs.py` provides a zero-dependency `LooseVersion` fallback, `src/clair3_pileup.c` removes redundant per-position `strcmp`, empty deletion `memset`, and short-insertion heap allocations with zero scientific diffs, and `src/medaka_bamiter.c` guards null BAM handles cleanly.
+- **`kd-clair3` CLI wrapper (`bin/kd-clair3`)**: Provides `--version`, `--help`, `--doctor` (checking ARM64/PyTorch/MPS/CPU runtime, compiled `libclair3` and C++ realign helpers, and Kairyu-DNA sibling tools), `--memory-budget <SIZE>` (advisory `--threads` and `--chunk_size` capping that respects explicit user overrides and logs to `stderr`), and clean pass-through to `run_clair3.sh`.
+- **Unbundled pre-trained models**: No model weight blobs (`*.pt`, `*.ckpt*`) are committed to git. Download pre-trained Clair3 PyTorch models on demand and pass `--model_path <DIR>` or set `KD_CLAIR3_MODEL_DIR`.
+
+## Build and check
+
+```bash
+make -j4 helpers
+./bin/kd-clair3 --version
+./bin/kd-clair3 --doctor
+./bin/kd-clair3 --memory-budget 4G --dry-run -b reads.bam -f ref.fa -m /path/to/model -p ont -o out/
+```
+
+---
+
 <div align="center">
   <a href="https://en.wiktionary.org/wiki/%E7%9C%BC" target="_blank">
     <img src="docs/images/clair3_logo.png" width="110" height="90" alt="Clair3">
@@ -26,8 +49,8 @@
 
 **Clair3** is a germline small-variant caller for long-read sequencing. It combines two complementary models to balance speed and accuracy:
 
-- **Pileup calling** — fast, handles the majority of variant candidates from summarized alignment statistics.
-- **Full-alignment calling** — computationally intensive, resolves uncertain candidates from haplotype-resolved full alignments.
+- **Pileup calling** - fast, handles the majority of variant candidates from summarized alignment statistics.
+- **Full-alignment calling** - computationally intensive, resolves uncertain candidates from haplotype-resolved full alignments.
 
 Clair3 is the 3rd generation of [Clair](https://github.com/HKU-BAL/Clair) (2nd) and [Clairvoyante](https://github.com/aquaskyline/Clairvoyante) (1st).
 
@@ -48,61 +71,61 @@ Clair3 is the 3rd generation of [Clair](https://github.com/HKU-BAL/Clair) (2nd) 
 ## Contents
 
 - [Latest Updates](#latest-updates)
-- [Installation](#installation) — [Docker](#option-1-docker) · [Singularity](#option-2-singularity) · [Bioconda](#option-3-bioconda) · [Step-by-step (Conda)](#option-4-step-by-step-conda)
+- [Installation](#installation) - [Docker](#option-1-docker) · [Singularity](#option-2-singularity) · [Bioconda](#option-3-bioconda) · [Step-by-step (Conda)](#option-4-step-by-step-conda)
 - [Pre-trained Models](#pre-trained-models)
 - [Quick Demo](#quick-demo)
 - [Usage](#usage)
-- [Advanced Topics](#advanced-topics) — [Dwelling time](#dwelling-time-feature) · [Amplicon data](#dealing-with-amplicon-data) · [Postprocessing](#postprocessing-scripts)
-- [Reference](#reference) — [Folder structure](#folder-structure-and-submodules) · [Training data](#training-data) · [VCF/GVCF formats](#vcfgvcf-output-formats) · [Model training guides](#model-training-guides)
+- [Advanced Topics](#advanced-topics) - [Dwelling time](#dwelling-time-feature) · [Amplicon data](#dealing-with-amplicon-data) · [Postprocessing](#postprocessing-scripts)
+- [Reference](#reference) - [Folder structure](#folder-structure-and-submodules) · [Training data](#training-data) · [VCF/GVCF formats](#vcfgvcf-output-formats) · [Model training guides](#model-training-guides)
 - [Citation](#citation)
 
 ---
 
 ## Latest Updates
-### v2.0.6 — *Nov 27, 2026*
-- **[#475](https://github.com/HKU-BAL/Clair3/pull/475) — Faster tensor preparation, lower peak memory.** Pileup preparation skips bases outside candidate windows, uses 32-bit pileup counts, allocates indel counters only when needed and caches repeated gVCF likelihoods; full-alignment generation no longer scans every reference base. Native output is unchanged, but `libclair3` must be rebuilt.
-- **[#486](https://github.com/HKU-BAL/Clair3/pull/486) — AMD image: `pip` is no longer shadowed.** `Dockerfile.amd` keeps pypy outside the CPython venv, so `pip3` installs into the venv instead of pypy.
-- **[#488](https://github.com/HKU-BAL/Clair3/pull/488) — Model conversion supports Keras 3.** `convert_tf_checkpoint_to_torch.py` reads the checkpoint tensors directly, so it works with both TensorFlow 2.15 (Keras 2) and 2.16+ (Keras 3), and stops with an error instead of writing an untrained `.pt` when a weight cannot be matched ([Issue#488](https://github.com/HKU-BAL/Clair3/issues/488)).
-- **[#489](https://github.com/HKU-BAL/Clair3/pull/489) — BED off-by-one in the training filters.** Truth variants and candidate tensors now test the 1-based anchor base against the 0-based BED, so variants on the last base of a region and deletions next to a BED gap are no longer dropped ([Issue#489](https://github.com/HKU-BAL/Clair3/issues/489)).
-- **[#493](https://github.com/HKU-BAL/Clair3/pull/493) — Indel allele frequency.** Reads clipped at a deletion breakpoint are no longer counted as reference support, fixing inflated reference counts and deflated AF at those candidates.
+### v2.0.6 - *Nov 27, 2026*
+- **[#475](https://github.com/HKU-BAL/Clair3/pull/475) - Faster tensor preparation, lower peak memory.** Pileup preparation skips bases outside candidate windows, uses 32-bit pileup counts, allocates indel counters only when needed and caches repeated gVCF likelihoods; full-alignment generation no longer scans every reference base. Native output is unchanged, but `libclair3` must be rebuilt.
+- **[#486](https://github.com/HKU-BAL/Clair3/pull/486) - AMD image: `pip` is no longer shadowed.** `Dockerfile.amd` keeps pypy outside the CPython venv, so `pip3` installs into the venv instead of pypy.
+- **[#488](https://github.com/HKU-BAL/Clair3/pull/488) - Model conversion supports Keras 3.** `convert_tf_checkpoint_to_torch.py` reads the checkpoint tensors directly, so it works with both TensorFlow 2.15 (Keras 2) and 2.16+ (Keras 3), and stops with an error instead of writing an untrained `.pt` when a weight cannot be matched ([Issue#488](https://github.com/HKU-BAL/Clair3/issues/488)).
+- **[#489](https://github.com/HKU-BAL/Clair3/pull/489) - BED off-by-one in the training filters.** Truth variants and candidate tensors now test the 1-based anchor base against the 0-based BED, so variants on the last base of a region and deletions next to a BED gap are no longer dropped ([Issue#489](https://github.com/HKU-BAL/Clair3/issues/489)).
+- **[#493](https://github.com/HKU-BAL/Clair3/pull/493) - Indel allele frequency.** Reads clipped at a deletion breakpoint are no longer counted as reference support, fixing inflated reference counts and deflated AF at those candidates.
 - **New prebuilt ROCm image:** `hkubal/clair3:v2.0.6_amd` (rolling tag `hkubal/clair3:amd`), with kernels for both gfx942 (MI300X) and gfx950 (MI350X/MI355X). See [GPU (AMD Instinct ROCm on Linux)](#gpu-amd-instinct-rocm-on-linux).
 
 <details>
 <summary><b>v2.0.5 – v2.0.0</b> (click to expand)</summary>
 
-### v2.0.5 — *Oct 28, 2026*
-- **[#480](https://github.com/HKU-BAL/Clair3/pull/480) — AMD Instinct (ROCm) GPUs.** Adds `Dockerfile.amd` and a `rocm-smi` fallback in the GPU scheduler. Tested on MI300X (gfx942) and MI355X (gfx950); NVIDIA/CUDA behaviour is unchanged.
-- **[#481](https://github.com/HKU-BAL/Clair3/pull/481) — CRAM 3.1 input.** `libclair3` now links htslib 1.24 instead of 1.15.1, and the `--disable_c_impl` path passes the reference to `samtools mpileup` and handles the match symbols it then emits, so CRAM 3.1 records decode ([Issue#453](https://github.com/HKU-BAL/Clair3/issues/453)).
-- **[#474](https://github.com/HKU-BAL/Clair3/pull/474) — `getMyMaxItem` boundary fix.** The loop read one element past the end of the array; it now stops at the last element, with a regression test.
-- **[#465](https://github.com/HKU-BAL/Clair3/pull/465) — `CheckEnvs` error messages.** Two `format()` calls had mismatched placeholder counts; one raised `IndexError` instead of printing the message it was meant to show.
+### v2.0.5 - *Oct 28, 2026*
+- **[#480](https://github.com/HKU-BAL/Clair3/pull/480) - AMD Instinct (ROCm) GPUs.** Adds `Dockerfile.amd` and a `rocm-smi` fallback in the GPU scheduler. Tested on MI300X (gfx942) and MI355X (gfx950); NVIDIA/CUDA behaviour is unchanged.
+- **[#481](https://github.com/HKU-BAL/Clair3/pull/481) - CRAM 3.1 input.** `libclair3` now links htslib 1.24 instead of 1.15.1, and the `--disable_c_impl` path passes the reference to `samtools mpileup` and handles the match symbols it then emits, so CRAM 3.1 records decode ([Issue#453](https://github.com/HKU-BAL/Clair3/issues/453)).
+- **[#474](https://github.com/HKU-BAL/Clair3/pull/474) - `getMyMaxItem` boundary fix.** The loop read one element past the end of the array; it now stops at the last element, with a regression test.
+- **[#465](https://github.com/HKU-BAL/Clair3/pull/465) - `CheckEnvs` error messages.** Two `format()` calls had mismatched placeholder counts; one raised `IndexError` instead of printing the message it was meant to show.
 
-### v2.0.4 — *Oct 5, 2026*
+### v2.0.4 - *Oct 5, 2026*
 - `--device=cuda:N` now runs on the requested physical GPU. The GPU scheduler mixed up the 0-based indices of the *visible* devices with physical GPU ids, so `--device=cuda:3` handed every worker `--gpu_id 0` and the job landed on GPU 0; setting `CUDA_VISIBLE_DEVICES` by hand failed the same way, because the worker overwrote it with that logical index ([Issue#472](https://github.com/HKU-BAL/Clair3/issues/472)). A requested device that does not exist on the host is now refused with a clear message instead of silently falling back to GPU 0.
-- Fixed `SplitExtendBed` silently dropping the last BED region — the pending merged region was only written out when the *next* non-overlapping region arrived, so a single-region (whole-contig) BED produced an empty file, and downstream steps failed with a chunk region of `ctg:nan-nan` ([Issue#466](https://github.com/HKU-BAL/Clair3/issues/466)).
-- Fixed training-tensor generation abandoning the tensor stream at the first candidate batch that contained no truth variants. With `--maximum_non_variant_ratio` set, such a batch is emptied by the ratio filter and was treated as end-of-input, silently truncating the output bin and then killing the producer with `BrokenPipeError` — common on sparse truth sets and small genomes ([Issue#468](https://github.com/HKU-BAL/Clair3/issues/468)).
+- Fixed `SplitExtendBed` silently dropping the last BED region - the pending merged region was only written out when the *next* non-overlapping region arrived, so a single-region (whole-contig) BED produced an empty file, and downstream steps failed with a chunk region of `ctg:nan-nan` ([Issue#466](https://github.com/HKU-BAL/Clair3/issues/466)).
+- Fixed training-tensor generation abandoning the tensor stream at the first candidate batch that contained no truth variants. With `--maximum_non_variant_ratio` set, such a batch is emptied by the ratio filter and was treated as end-of-input, silently truncating the output bin and then killing the producer with `BrokenPipeError` - common on sparse truth sets and small genomes ([Issue#468](https://github.com/HKU-BAL/Clair3/issues/468)).
 - Fixed `Train` computing a negative chunk count for bin files holding fewer tensors than one batch, which made `size of dataset` and `total training steps` negative and aborted training with `ValueError: Empty logs` ([Issue#469](https://github.com/HKU-BAL/Clair3/issues/469)).
 - `Train` no longer drops training bins by an implicit rule ([Issue#470](https://github.com/HKU-BAL/Clair3/issues/470)). The old hardcoded `_20_` substring check never matched the documented `bin_<sample>_<depth>_<contig>` naming -- so it did not in fact hold out chr20 -- while it did silently drop bins whose **depth** token was 20 (e.g. bins from 20% downsampling). Nothing is excluded unless you ask for it with `--exclude_training_contigs` (matched against the contig field of the bin name), and every excluded bin is logged. The pre-trained models hold chr20 out upstream, by omitting it from the `CHR` array and using a BED without chr20. See ([pileup_training](https://github.com/HKU-BAL/Clair3/blob/main/docs/pileup_training.md)).
 
-### v2.0.3 — *Sep 3, 2026*
+### v2.0.3 - *Sep 3, 2026*
 - Adds a `--gender` option so that variant calling handles the sex chromosomes (chrX/chrY) with the correct ploidy. For details on X,Y support, please see ([gender_option](https://github.com/HKU-BAL/Clair3/blob/main/docs/gender_option.md)).
 - Replaces shell calls to `gzip` with `pigz`, which is already an explicit dependency, so decompression/compression no longer fails in minimal environments where `gzip` is missing ([Issue#455](https://github.com/HKU-BAL/Clair3/issues/455)).
 - Returns a non-zero exit code when BAM/CRAM input cannot be decoded (e.g., a CRAM decode error) instead of silently emitting an empty VCF with exit code 0 ([Issue#453](https://github.com/HKU-BAL/Clair3/issues/453)).
 
-### v2.0.2 — *Jun 25, 2026*
+### v2.0.2 - *Jun 25, 2026*
 
 - Always emit a valid, indexed VCF/gVCF when no variants are found ([Issue#447](https://github.com/HKU-BAL/Clair3/issues/447)).
 - Fail early with clear guidance, instead of crashing, when a move-table `*_with_mv` model is run without `--enable_dwell_time` ([Issue#437](https://github.com/HKU-BAL/Clair3/issues/437)).
 - Use the longphase conda package on all platforms (longphase now supports linux-aarch64) instead of compiling it at build time ([PR#64876](https://github.com/bioconda/bioconda-recipes/pull/64876)). 
 - Re-bundle pre-trained models (single pre-packaged archive extracted to \${PREFIX}/bin/models/), restoring bundled models removed since v2.0.0 ([Issue#446](https://github.com/HKU-BAL/Clair3/issues/446)). 
 
-### v2.0.1 — *Apr 27, 2026*
+### v2.0.1 - *Apr 27, 2026*
 
 - Added the ONT `r1041_e82_400bps_sup_v520_with_mv` signal-aware (move-table) model for Dorado v5.2 SUP basecalled data ([#428](https://github.com/HKU-BAL/Clair3/issues/428)).
 - Added a pre-built **GPU Docker image** `hkubal/clair3:v2.0.1_gpu` (CUDA 12.1, PyTorch). See [GPU (NVIDIA CUDA on Linux)](#gpu-nvidia-cuda-on-linux) ([#433](https://github.com/HKU-BAL/Clair3/issues/433)).
-- Fixed `clair3_version` shown in VCF headers — previously stuck at `1.2.0` regardless of installed version ([#432](https://github.com/HKU-BAL/Clair3/issues/432)).
+- Fixed `clair3_version` shown in VCF headers - previously stuck at `1.2.0` regardless of installed version ([#432](https://github.com/HKU-BAL/Clair3/issues/432)).
 - Fixed `SortVcf` writing pileup `RefCall` entries when no variants were found, instead of an empty VCF ([#436](https://github.com/HKU-BAL/Clair3/issues/436)).
 
-### v2.0.0 — *Feb 9, 2026* &nbsp; **(Major release)**
+### v2.0.0 - *Feb 9, 2026* &nbsp; **(Major release)**
 
 A preprint describing the performance of Clair3 v2 is available on [bioRxiv](https://www.biorxiv.org/content/10.64898/2026.02.13.705285v1).
 
@@ -113,7 +136,7 @@ A preprint describing the performance of Clair3 v2 is available on [bioRxiv](htt
 
 </details>
 
-### v1.2.0 — *Aug 1, 2025*
+### v1.2.0 - *Aug 1, 2025*
 
 Native GPU support on Linux (NVIDIA CUDA and AMD Instinct ROCm) and Apple Silicon. Clair3 on GPU runs **~5× faster than CPU**. See the [GPU Quick Start](docs/gpu_quick_start.md).
 
@@ -122,67 +145,67 @@ Native GPU support on Linux (NVIDIA CUDA and AMD Instinct ROCm) and Apple Silico
 </div>
 
 <details>
-<summary><b>Earlier versions</b> (v1.1.x and older — click to expand)</summary>
+<summary><b>Earlier versions</b> (v1.1.x and older - click to expand)</summary>
 
-**v1.1.2 — Jul 10, 2025.** Boundary check for an insertion immediately followed by soft-clipping ([#394](https://github.com/HKU-BAL/Clair3/issues/394), @[dpryan79](https://github.com/dpryan79)). Parallel-job exit-code checking; pipeline now exits immediately on any job failure ([#392](https://github.com/HKU-BAL/Clair3/issues/392), @[SamStudio8](https://github.com/SamStudio8)).
+**v1.1.2 - Jul 10, 2025.** Boundary check for an insertion immediately followed by soft-clipping ([#394](https://github.com/HKU-BAL/Clair3/issues/394), @[dpryan79](https://github.com/dpryan79)). Parallel-job exit-code checking; pipeline now exits immediately on any job failure ([#392](https://github.com/HKU-BAL/Clair3/issues/392), @[SamStudio8](https://github.com/SamStudio8)).
 
-**v1.1.1 — May 19, 2025.** Fixed the malformed VCF header on AWS ([#380](https://github.com/HKU-BAL/Clair3/issues/380)). Added an R10.4.1 model fine-tuned on 12 [bacterial genomes](https://elifesciences.org/reviewed-preprints/98300) ([notes](docs/fine-tuning_Clair3_with_12_bacteria_samples.pdf), @[wshropshire](https://github.com/wshropshire)).
+**v1.1.1 - May 19, 2025.** Fixed the malformed VCF header on AWS ([#380](https://github.com/HKU-BAL/Clair3/issues/380)). Added an R10.4.1 model fine-tuned on 12 [bacterial genomes](https://elifesciences.org/reviewed-preprints/98300) ([notes](docs/fine-tuning_Clair3_with_12_bacteria_samples.pdf), @[wshropshire](https://github.com/wshropshire)).
 
-**v1.1.0 — Apr 8, 2025.** Removed `parallel` version checking ([#377](https://github.com/HKU-BAL/Clair3/issues/377)).
+**v1.1.0 - Apr 8, 2025.** Removed `parallel` version checking ([#377](https://github.com/HKU-BAL/Clair3/issues/377)).
 
-**v1.0.11 — Mar 19, 2025.** Added `--enable_variant_calling_at_sequence_head_and_tail` to call variants in the first/last 16 bp of a sequence (use with caution — less reliable alignments and less context; [#257](https://github.com/HKU-BAL/Clair3/issues/257)). Added `--output_all_contigs_in_gvcf_header` ([#371](https://github.com/HKU-BAL/Clair3/issues/371)). Added postprocessing `AddPairEndAlleleDepth` (PEAD tag, Bin Guan, NEI). Fixed AF format in GVCF output ([#365](https://github.com/HKU-BAL/Clair3/issues/365)). Added a [split-into-haplotypes calling workflow](docs/split_haplotype_into_haploid_calling.md). `set -o pipefail` in `run_clair3.sh` ([#368](https://github.com/HKU-BAL/Clair3/issues/368)). Clarified parameter docs ([#369](https://github.com/HKU-BAL/Clair3/issues/369)).
+**v1.0.11 - Mar 19, 2025.** Added `--enable_variant_calling_at_sequence_head_and_tail` to call variants in the first/last 16 bp of a sequence (use with caution - less reliable alignments and less context; [#257](https://github.com/HKU-BAL/Clair3/issues/257)). Added `--output_all_contigs_in_gvcf_header` ([#371](https://github.com/HKU-BAL/Clair3/issues/371)). Added postprocessing `AddPairEndAlleleDepth` (PEAD tag, Bin Guan, NEI). Fixed AF format in GVCF output ([#365](https://github.com/HKU-BAL/Clair3/issues/365)). Added a [split-into-haplotypes calling workflow](docs/split_haplotype_into_haploid_calling.md). `set -o pipefail` in `run_clair3.sh` ([#368](https://github.com/HKU-BAL/Clair3/issues/368)). Clarified parameter docs ([#369](https://github.com/HKU-BAL/Clair3/issues/369)).
 
-**v1.0.10 — Jul 28, 2024.** Fixed an out-of-range bug in non-human GVCF output ([#317](https://github.com/HKU-BAL/Clair3/issues/317)). Faster amplicon calling via `--chunk_num=-1` ([#306](https://github.com/HKU-BAL/Clair3/issues/306)). LongPhase bumped to 1.7.3 ([#321](https://github.com/HKU-BAL/Clair3/issues/321)).
+**v1.0.10 - Jul 28, 2024.** Fixed an out-of-range bug in non-human GVCF output ([#317](https://github.com/HKU-BAL/Clair3/issues/317)). Faster amplicon calling via `--chunk_num=-1` ([#306](https://github.com/HKU-BAL/Clair3/issues/306)). LongPhase bumped to 1.7.3 ([#321](https://github.com/HKU-BAL/Clair3/issues/321)).
 
-**v1.0.9 — May 15, 2024.** Fixed VCF header ([#305](https://github.com/HKU-BAL/Clair3/pull/305)); updated `DP` FORMAT description.
+**v1.0.9 - May 15, 2024.** Fixed VCF header ([#305](https://github.com/HKU-BAL/Clair3/pull/305)); updated `DP` FORMAT description.
 
-**v1.0.8 — Apr 29, 2024.** Fixed occasional quality-score differences between VCF and GVCF output. LongPhase bumped to 1.7.
+**v1.0.8 - Apr 29, 2024.** Fixed occasional quality-score differences between VCF and GVCF output. LongPhase bumped to 1.7.
 
-**v1.0.7 — Apr 7, 2024.** Memory guards for full-alignment C implementation ([#286](https://github.com/HKU-BAL/Clair3/pull/286)). Raised max mpileup coverage to 2^20 ([#292](https://github.com/HKU-BAL/Clair3/pull/292)). LongPhase bumped to 1.6.
+**v1.0.7 - Apr 7, 2024.** Memory guards for full-alignment C implementation ([#286](https://github.com/HKU-BAL/Clair3/pull/286)). Raised max mpileup coverage to 2^20 ([#292](https://github.com/HKU-BAL/Clair3/pull/292)). LongPhase bumped to 1.6.
 
-**v1.0.6 — Mar 15, 2024.** Stack-overflow fix at very high coverage ([#282](https://github.com/HKU-BAL/Clair3/issues/282)). Reference caching for CRAM ([#278](https://github.com/HKU-BAL/Clair3/pull/278)). Fixed RefCall outputs when FA model calls no variant ([#271](https://github.com/HKU-BAL/Clair3/issues/271)). Fixed min-coverage filtering ([#262](https://github.com/HKU-BAL/Clair3/issues/262)). `--min_snp_af` / `--min_indel_af` default to 0.0 when `--vcf_fn` is set ([#261](https://github.com/HKU-BAL/Clair3/issues/261)).
+**v1.0.6 - Mar 15, 2024.** Stack-overflow fix at very high coverage ([#282](https://github.com/HKU-BAL/Clair3/issues/282)). Reference caching for CRAM ([#278](https://github.com/HKU-BAL/Clair3/pull/278)). Fixed RefCall outputs when FA model calls no variant ([#271](https://github.com/HKU-BAL/Clair3/issues/271)). Fixed min-coverage filtering ([#262](https://github.com/HKU-BAL/Clair3/issues/262)). `--min_snp_af` / `--min_indel_af` default to 0.0 when `--vcf_fn` is set ([#261](https://github.com/HKU-BAL/Clair3/issues/261)).
 
-**v1.0.5 — Dec 20, 2023.** Fixed multi-allelic AF at very high coverage ([#241](https://github.com/HKU-BAL/Clair3/issues/241)). `--base_err` and `--gq_bin_size` to reduce excess `./.` in GVCF ([#220](https://github.com/HKU-BAL/Clair3/issues/220)).
+**v1.0.5 - Dec 20, 2023.** Fixed multi-allelic AF at very high coverage ([#241](https://github.com/HKU-BAL/Clair3/issues/241)). `--base_err` and `--gq_bin_size` to reduce excess `./.` in GVCF ([#220](https://github.com/HKU-BAL/Clair3/issues/220)).
 
-**v1.0.4 — Jul 11, 2023.** Command line and reference source now in VCF header. Fixed AF for 1/2 genotypes. Added AD tag.
+**v1.0.4 - Jul 11, 2023.** Command line and reference source now in VCF header. Fixed AF for 1/2 genotypes. Added AD tag.
 
-**v1.0.3 — Jun 20, 2023.** Colon `:` allowed in reference sequence names ([#203](https://github.com/HKU-BAL/Clair3/issues/203)).
+**v1.0.3 - Jun 20, 2023.** Colon `:` allowed in reference sequence names ([#203](https://github.com/HKU-BAL/Clair3/issues/203)).
 
-**v1.0.2 — May 22, 2023.** Added PacBio HiFi Revio model. Fixed halt on too few variant candidates ([#198](https://github.com/HKU-BAL/Clair3/issues/198)).
+**v1.0.2 - May 22, 2023.** Added PacBio HiFi Revio model. Fixed halt on too few variant candidates ([#198](https://github.com/HKU-BAL/Clair3/issues/198)).
 
-**v1.0.1 — Apr 24, 2023.** WhatsHap bumped to 1.7 (~15% faster haplotagging, [#193](https://github.com/HKU-BAL/Clair3/issues/193)). Fixed PL when ALT is N ([#191](https://github.com/HKU-BAL/Clair3/issues/191)).
+**v1.0.1 - Apr 24, 2023.** WhatsHap bumped to 1.7 (~15% faster haplotagging, [#193](https://github.com/HKU-BAL/Clair3/issues/193)). Fixed PL when ALT is N ([#191](https://github.com/HKU-BAL/Clair3/issues/191)).
 
-**v1.0.0 — Mar 6, 2023.** Clair3 version in VCF header ([#141](https://github.com/HKU-BAL/Clair3/issues/141)). NumPy int fix ([#165](https://github.com/HKU-BAL/Clair3/issues/165)). IUPAC → N by default, keep with `--keep_iupac_bases` ([#153](https://github.com/HKU-BAL/Clair3/issues/153)). Added `--use_{longphase,whatshap}_for_intermediate_phasing` / `--use_{longphase,whatshap}_for_final_output_phasing` / `--use_whatshap_for_final_output_haplotagging` ([#164](https://github.com/HKU-BAL/Clair3/issues/164)). Fixed Docker shell under host user mode ([#175](https://github.com/HKU-BAL/Clair3/issues/175)).
+**v1.0.0 - Mar 6, 2023.** Clair3 version in VCF header ([#141](https://github.com/HKU-BAL/Clair3/issues/141)). NumPy int fix ([#165](https://github.com/HKU-BAL/Clair3/issues/165)). IUPAC → N by default, keep with `--keep_iupac_bases` ([#153](https://github.com/HKU-BAL/Clair3/issues/153)). Added `--use_{longphase,whatshap}_for_intermediate_phasing` / `--use_{longphase,whatshap}_for_final_output_phasing` / `--use_whatshap_for_final_output_haplotagging` ([#164](https://github.com/HKU-BAL/Clair3/issues/164)). Fixed Docker shell under host user mode ([#175](https://github.com/HKU-BAL/Clair3/issues/175)).
 
-**v0.1-r12 — Aug 19, 2022.** CRAM input ([#117](https://github.com/HKU-BAL/Clair3/issues/117)). Python 3.9, TensorFlow 2.8, Samtools 1.15.1, WhatsHap 1.4. `DP` now shows raw coverage for pileup calls ([#128](https://github.com/HKU-BAL/Clair3/issues/128)). Illumina representation-unification fix ([#110](https://github.com/HKU-BAL/Clair3/issues/110)). LongPhase 1.3.
+**v0.1-r12 - Aug 19, 2022.** CRAM input ([#117](https://github.com/HKU-BAL/Clair3/issues/117)). Python 3.9, TensorFlow 2.8, Samtools 1.15.1, WhatsHap 1.4. `DP` now shows raw coverage for pileup calls ([#128](https://github.com/HKU-BAL/Clair3/issues/128)). Illumina representation-unification fix ([#110](https://github.com/HKU-BAL/Clair3/issues/110)). LongPhase 1.3.
 
-**v0.1-r11 minor 2 — Apr 16, 2022.** Fixed missing non-variant GVCF positions at chunk boundaries. Reduced GVCF memory footprint ([#88](https://github.com/HKU-BAL/Clair3/issues/88)).
+**v0.1-r11 minor 2 - Apr 16, 2022.** Fixed missing non-variant GVCF positions at chunk boundaries. Reduced GVCF memory footprint ([#88](https://github.com/HKU-BAL/Clair3/issues/88)).
 
-**v0.1-r11 — Apr 4, 2022.** ~2.5× faster on ONT Q20 data with pileup and full-alignment feature generation in C. LongPhase as a phasing option (`--longphase_for_phasing`). `--min_coverage`, `--min_mq`, `--min_contig_size`. CSI index support ([#90](https://github.com/HKU-BAL/Clair3/issues/90)). See [Notes on r11](docs/v0.1_r11_speedup.md).
+**v0.1-r11 - Apr 4, 2022.** ~2.5× faster on ONT Q20 data with pileup and full-alignment feature generation in C. LongPhase as a phasing option (`--longphase_for_phasing`). `--min_coverage`, `--min_mq`, `--min_contig_size`. CSI index support ([#90](https://github.com/HKU-BAL/Clair3/issues/90)). See [Notes on r11](docs/v0.1_r11_speedup.md).
 
-**v0.1-r10 — Jan 13, 2022.** Added the Guppy5 model `r941_prom_sup_g5014` ([benchmarks](docs/guppy5_20220113.md)); applicable to `sup`, `hac`, `fast` reads. The older `r941_prom_sup_g506` was obsoleted. Added `--var_pct_phasing`.
+**v0.1-r10 - Jan 13, 2022.** Added the Guppy5 model `r941_prom_sup_g5014` ([benchmarks](docs/guppy5_20220113.md)); applicable to `sup`, `hac`, `fast` reads. The older `r941_prom_sup_g506` was obsoleted. Added `--var_pct_phasing`.
 
-**v0.1-r9 — Dec 1, 2021.** `--enable_long_indel` for indel calls >50 bp ([benchmarks](docs/indel_gt50_performance.md), [#64](https://github.com/HKU-BAL/Clair3/issues/64)).
+**v0.1-r9 - Dec 1, 2021.** `--enable_long_indel` for indel calls >50 bp ([benchmarks](docs/indel_gt50_performance.md), [#64](https://github.com/HKU-BAL/Clair3/issues/64)).
 
-**v0.1-r8 — Nov 11, 2021.** `--enable_phasing` to emit WhatsHap-phased VCF ([#63](https://github.com/HKU-BAL/Clair3/issues/63)). Fixed unexpected program termination on success.
+**v0.1-r8 - Nov 11, 2021.** `--enable_phasing` to emit WhatsHap-phased VCF ([#63](https://github.com/HKU-BAL/Clair3/issues/63)). Fixed unexpected program termination on success.
 
-**v0.1-r7 — Oct 18, 2021.** ONT `var_pct_full` raised 0.3 → 0.7 (+~0.2% indel F1). Fall-through to next-likely variant on low coverage ([#53](https://github.com/HKU-BAL/Clair3/pull/53)). Streamlined training. `mini_epochs` in `Train.py` ([#60](https://github.com/HKU-BAL/Clair3/pull/60)). GVCF intermediates now lz4-compressed (5× smaller). `--remove_intermediate_dir` ([#48](https://github.com/HKU-BAL/Clair3/issues/48)). ONT models renamed per [Medaka](https://github.com/nanoporetech/medaka/blob/master/medaka/options.py#L22) convention. Training-data leakage fixed ([#57](https://github.com/HKU-BAL/Clair3/issues/57)).
+**v0.1-r7 - Oct 18, 2021.** ONT `var_pct_full` raised 0.3 → 0.7 (+~0.2% indel F1). Fall-through to next-likely variant on low coverage ([#53](https://github.com/HKU-BAL/Clair3/pull/53)). Streamlined training. `mini_epochs` in `Train.py` ([#60](https://github.com/HKU-BAL/Clair3/pull/60)). GVCF intermediates now lz4-compressed (5× smaller). `--remove_intermediate_dir` ([#48](https://github.com/HKU-BAL/Clair3/issues/48)). ONT models renamed per [Medaka](https://github.com/nanoporetech/medaka/blob/master/medaka/options.py#L22) convention. Training-data leakage fixed ([#57](https://github.com/HKU-BAL/Clair3/issues/57)).
 
-**ONT-provided models — Sep 23, 2021.** ONT also provides chemistry-/basecaller-specific Clair3 models via [Rerio](https://github.com/nanoporetech/rerio).
+**ONT-provided models - Sep 23, 2021.** ONT also provides chemistry-/basecaller-specific Clair3 models via [Rerio](https://github.com/nanoporetech/rerio).
 
-**v0.1-r6 — Sep 4, 2021.** Reduced `SortVcf` memory ([#45](https://github.com/HKU-BAL/Clair3/issues/45)). Lower `ulimit -n` requirement ([#47](https://github.com/HKU-BAL/Clair3/issues/47)). Clair3-Illumina in bioconda ([#42](https://github.com/HKU-BAL/Clair3/issues/42)).
+**v0.1-r6 - Sep 4, 2021.** Reduced `SortVcf` memory ([#45](https://github.com/HKU-BAL/Clair3/issues/45)). Lower `ulimit -n` requirement ([#47](https://github.com/HKU-BAL/Clair3/issues/47)). Clair3-Illumina in bioconda ([#42](https://github.com/HKU-BAL/Clair3/issues/42)).
 
-**v0.1-r5 — Jul 19, 2021.** Training-data generator fix to avoid Tensorflow segfaults. Simplified Dockerfile. Fixed ALT output for reference calls. Fixed multi-allelic AF ([ACGT]Del). AD tag in GVCF. `--call_snp_only` ([#40](https://github.com/HKU-BAL/Clair3/issues/40)). Pileup/FA validity checks ([#32](https://github.com/HKU-BAL/Clair3/issues/32), [#38](https://github.com/HKU-BAL/Clair3/issues/38)).
+**v0.1-r5 - Jul 19, 2021.** Training-data generator fix to avoid Tensorflow segfaults. Simplified Dockerfile. Fixed ALT output for reference calls. Fixed multi-allelic AF ([ACGT]Del). AD tag in GVCF. `--call_snp_only` ([#40](https://github.com/HKU-BAL/Clair3/issues/40)). Pileup/FA validity checks ([#32](https://github.com/HKU-BAL/Clair3/issues/32), [#38](https://github.com/HKU-BAL/Clair3/issues/38)).
 
-**v0.1-r4 — Jun 28, 2021.** Bioconda install. ONT Guppy2 model ([benchmarks](docs/guppy2.md) — must be used on Guppy2-or-earlier data). [Colab notebooks](colab). Fix on too few variant candidates ([#28](https://github.com/HKU-BAL/Clair3/issues/28)).
+**v0.1-r4 - Jun 28, 2021.** Bioconda install. ONT Guppy2 model ([benchmarks](docs/guppy2.md) - must be used on Guppy2-or-earlier data). [Colab notebooks](colab). Fix on too few variant candidates ([#28](https://github.com/HKU-BAL/Clair3/issues/28)).
 
-**v0.1-r3 — Jun 9, 2021.** `ulimit -u` check with auto-retry on failed jobs ([#20](https://github.com/HKU-BAL/Clair3/issues/20), [#23](https://github.com/HKU-BAL/Clair3/issues/23), [#24](https://github.com/HKU-BAL/Clair3/issues/24)). ONT Guppy5 model ([benchmarks](docs/guppy5.md)).
+**v0.1-r3 - Jun 9, 2021.** `ulimit -u` check with auto-retry on failed jobs ([#20](https://github.com/HKU-BAL/Clair3/issues/20), [#23](https://github.com/HKU-BAL/Clair3/issues/23), [#24](https://github.com/HKU-BAL/Clair3/issues/24)). ONT Guppy5 model ([benchmarks](docs/guppy5.md)).
 
-**v0.1-r2 — May 23, 2021.** BED out-of-range fix ([#12](https://github.com/HKU-BAL/Clair3/issues/12)). Both `.bam.bai` and `.bai` accepted ([#10](https://github.com/HKU-BAL/Clair3/issues/10)). Boundary and package version checks.
+**v0.1-r2 - May 23, 2021.** BED out-of-range fix ([#12](https://github.com/HKU-BAL/Clair3/issues/12)). Both `.bam.bai` and `.bai` accepted ([#10](https://github.com/HKU-BAL/Clair3/issues/10)). Boundary and package version checks.
 
-**v0.1-r1 — May 18, 2021.** Relative paths in Conda ([#5](https://github.com/HKU-BAL/Clair3/issues/5)). `taskset` CPU-core visibility fix and Singularity image ([#6](https://github.com/HKU-BAL/Clair3/issues/6)).
+**v0.1-r1 - May 18, 2021.** Relative paths in Conda ([#5](https://github.com/HKU-BAL/Clair3/issues/5)). `taskset` CPU-core visibility fix and Singularity image ([#6](https://github.com/HKU-BAL/Clair3/issues/6)).
 
-**v0.1 — May 17, 2021.** Initial release.
+**v0.1 - May 17, 2021.** Initial release.
 
 </details>
 
@@ -263,7 +286,7 @@ Image: `hkubal/clair3:amd` (ROCm PyTorch; kernels for gfx942 and gfx950). The ve
 
 **Requirements**
 
-- The `amdgpu` kernel driver on the host. No system ROCm and no container toolkit are needed — the image bundles its own ROCm SDK and the GPU is passed through with `--device`.
+- The `amdgpu` kernel driver on the host. No system ROCm and no container toolkit are needed - the image bundles its own ROCm SDK and the GPU is passed through with `--device`.
 
 ```bash
 docker run -it \
@@ -362,7 +385,7 @@ run_clair3.sh \
 
 Install Mamba or Conda from [miniforge](https://github.com/conda-forge/miniforge) (Mamba is much faster).
 
-**Step 1 — Create and activate the environment**
+**Step 1 - Create and activate the environment**
 
 ```bash
 mamba create -n clair3_v2 -c conda-forge -c bioconda -y \
@@ -372,7 +395,7 @@ mamba activate clair3_v2
 pip install uv
 ```
 
-**Step 2 — Install PyTorch**
+**Step 2 - Install PyTorch**
 
 Pick the right build for your system from the [PyTorch website](https://pytorch.org/get-started/locally/).
 
@@ -388,7 +411,7 @@ uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu
 uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 ```
 
-**Step 3 — Clone Clair3**
+**Step 3 - Clone Clair3**
 
 ```bash
 cd ${HOME}
@@ -397,7 +420,7 @@ cd Clair3
 export CLAIR3_PATH=$(pwd)
 ```
 
-**Step 4 — Install Python deps and build C sources**
+**Step 4 - Install Python deps and build C sources**
 
 ```bash
 uv pip install numpy h5py hdf5plugin numexpr tqdm cffi torchmetrics
@@ -406,7 +429,7 @@ make PREFIX=${CONDA_PREFIX}
 
 > `make` compiles samtools/htslib, LongPhase, and the Clair3 C shared library (`libclair3.so`) used for fast pileup and full-alignment tensor generation.
 
-**Step 5 — Install PyPy3.11** (speeds up preprocessing)
+**Step 5 - Install PyPy3.11** (speeds up preprocessing)
 
 ```bash
 wget https://downloads.python.org/pypy/pypy3.11-v7.3.20-linux64.tar.bz2
@@ -419,7 +442,7 @@ pypy3 -m ensurepip
 pypy3 -m pip install mpmath==1.2.1
 ```
 
-**Step 6 — (Optional) Download pre-trained models**
+**Step 6 - (Optional) Download pre-trained models**
 
 ```bash
 cd ${CLAIR3_PATH}
@@ -430,7 +453,7 @@ wget -r -np -nH --cut-dirs=2 -R "index.html*" -P ./models \
 
 Individual models can also be grabbed from [the model index](https://www.bio8.cs.hku.hk/clair3/clair3_models_pytorch/).
 
-**Step 7 — Run Clair3**
+**Step 7 - Run Clair3**
 
 ```bash
 MODEL_NAME=r1041_e82_400bps_sup_v500
@@ -464,9 +487,9 @@ Listed at <https://www.bio8.cs.hku.hk/clair3/clair3_models_pytorch/>.
 
 | Model | Platform | `--platform` | Training samples / Notes | Bioconda | Docker |
 | --- | --- | :-: | --- | :-: | :-: |
-| **`r1041_e82_400bps_hac_v600_with_mv`** *(latest)* | ONT R10.4.1 E8.2 (5 kHz), HAC | `ont` | HG001,2,5 (chr20 excluded) — **signal-aware**, use `--enable_dwell_time` | ✓ | ✓ |
-| **`r1041_e82_400bps_hac_v520_with_mv`** *(latest)* | ONT R10.4.1 E8.2 (5 kHz), HAC | `ont` | HG001,2,5 (chr20 excluded) — **signal-aware**, use `--enable_dwell_time` | ✓ | ✓ |
-| **`r1041_e82_400bps_sup_v520_with_mv`** *(latest)* | ONT R10.4.1 E8.2 (5 kHz), SUP | `ont` | HG001,2,5 (chr20 excluded) — **signal-aware**, use `--enable_dwell_time` | ✓ | ✓ |
+| **`r1041_e82_400bps_hac_v600_with_mv`** *(latest)* | ONT R10.4.1 E8.2 (5 kHz), HAC | `ont` | HG001,2,5 (chr20 excluded) - **signal-aware**, use `--enable_dwell_time` | ✓ | ✓ |
+| **`r1041_e82_400bps_hac_v520_with_mv`** *(latest)* | ONT R10.4.1 E8.2 (5 kHz), HAC | `ont` | HG001,2,5 (chr20 excluded) - **signal-aware**, use `--enable_dwell_time` | ✓ | ✓ |
+| **`r1041_e82_400bps_sup_v520_with_mv`** *(latest)* | ONT R10.4.1 E8.2 (5 kHz), SUP | `ont` | HG001,2,5 (chr20 excluded) - **signal-aware**, use `--enable_dwell_time` | ✓ | ✓ |
 | `r1041_e82_400bps_sup_v430_bacteria_finetuned` | ONT R10.4.1 | `ont` | Fine-tuned on 12 [bacterial genomes](https://elifesciences.org/reviewed-preprints/98300) | ✓ | ✓ |
 | `r941_prom_sup_g5014` | ONT R9.4.1, Guppy5 SUP | `ont` | HG002,4,5; also usable on HAC reads ([benchmarks](docs/guppy5_20220113.md)) | ✓ | ✓ |
 | `r941_prom_hac_g360+g422` | ONT R9.4.1, Guppy3/4 HAC | `ont` | HG001,2,4,5 | ✓ | ✓ |
@@ -478,9 +501,9 @@ Listed at <https://www.bio8.cs.hku.hk/clair3/clair3_models_pytorch/>.
 
 ### ONT-provided models (bundled)
 
-> ONT's models are fine-tuned to specific chemistries / basecallers and **typically outperform the HKU baselines** — we recommend using them for best results. Official PyTorch distributions from ONT are in progress; in the meantime, use the [converted Rerio models](#converted-rerio-models) below.
+> ONT's models are fine-tuned to specific chemistries / basecallers and **typically outperform the HKU baselines** - we recommend using them for best results. Official PyTorch distributions from ONT are in progress; in the meantime, use the [converted Rerio models](#converted-rerio-models) below.
 
-The following ONT-trained models are bundled in **both** the Clair3 Docker image and the Bioconda package. Since v2.0.2 the full set below — including the Dorado v5.2.0 and v6.0.0 models — ships in both, re-packaged into a single archive:
+The following ONT-trained models are bundled in **both** the Clair3 Docker image and the Bioconda package. Since v2.0.2 the full set below - including the Dorado v5.2.0 and v6.0.0 models - ships in both, re-packaged into a single archive:
 
 | Model | Chemistry | Dorado model | Bioconda | Docker |
 | --- | --- | --- | :-: | :-: |
@@ -516,10 +539,10 @@ For other chemistries and basecaller versions (R10.4.1 E8.2 260 bps, R10.4 E8.1,
 
 ## Quick Demo
 
-- **ONT with dwelling time** — [ONT Dwelling Time Quick Demo](docs/quick_demo/ont_mv_quick_demo.md)
-- **Oxford Nanopore (ONT)** — [ONT Quick Demo](docs/quick_demo/ont_quick_demo.md)
-- **PacBio HiFi** — [PacBio HiFi Quick Demo](docs/quick_demo/pacbio_hifi_quick_demo.md)
-- **Illumina NGS** — [Illumina Quick Demo](docs/quick_demo/illumina_quick_demo.md)
+- **ONT with dwelling time** - [ONT Dwelling Time Quick Demo](docs/quick_demo/ont_mv_quick_demo.md)
+- **Oxford Nanopore (ONT)** - [ONT Quick Demo](docs/quick_demo/ont_quick_demo.md)
+- **PacBio HiFi** - [PacBio HiFi Quick Demo](docs/quick_demo/pacbio_hifi_quick_demo.md)
+- **Illumina NGS** - [Illumina Quick Demo](docs/quick_demo/illumina_quick_demo.md)
 
 ---
 
@@ -788,7 +811,7 @@ pypy3 ${CLAIR3_PATH}/clair3.py SwitchZygosityBasedOnSVCalls \
 
 > All submodules accept `-h` / `--help`.
 
-**`clair3/`** — not pypy-compatible, run with python.
+**`clair3/`** - not pypy-compatible, run with python.
 
 | Submodule | Description |
 | --- | --- |
@@ -796,7 +819,7 @@ pypy3 ${CLAIR3_PATH}/clair3.py SwitchZygosityBasedOnSVCalls \
 | `CallVarBam` | Call variants from a trained model and a BAM. |
 | `Train` | Train a model with AdamW (PyTorch). DDP via `torchrun`. Initial LR `1e-3` with warm-up. Takes tensor binaries from `Tensor2Bin`. |
 
-**`preprocess/`** — pypy-compatible unless noted.
+**`preprocess/`** - pypy-compatible unless noted.
 
 | Submodule | Description |
 | --- | --- |
@@ -833,10 +856,10 @@ Full details and download links: [Training Data](docs/training_data.md).
 
 Clair3 uses **VCF 4.2**. Extra INFO tags distinguish call source:
 
-- `P` — called by the pileup model.
-- `F` — called by the full-alignment model.
+- `P` - called by the pileup model.
+- `F` - called by the full-alignment model.
 
-GVCF output is **GATK-compatible** and passes GATK `ValidateVariants`. Clair3 uses `<NON_REF>` (same as GATK), not DeepVariant's `<*>`. Merge with GLNexus — a caller-specific config is [available for download](http://www.bio8.cs.hku.hk/clair3_trio/config/clair3.yml).
+GVCF output is **GATK-compatible** and passes GATK `ValidateVariants`. Clair3 uses `<NON_REF>` (same as GATK), not DeepVariant's `<*>`. Merge with GLNexus - a caller-specific config is [available for download](http://www.bio8.cs.hku.hk/clair3_trio/config/clair3.yml).
 
 ### Model Training Guides
 

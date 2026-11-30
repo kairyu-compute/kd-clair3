@@ -7,7 +7,43 @@ import platform
 
 from collections import defaultdict
 from argparse import SUPPRESS
-from distutils.version import LooseVersion
+import re
+
+try:
+    from distutils.version import LooseVersion
+except ImportError:
+    class LooseVersion:
+        """Minimal Python 3.12+ drop-in replacement for distutils.version.LooseVersion."""
+
+        _component_re = re.compile(r"(\d+|[a-z]+|\.)", re.VERBOSE)
+
+        def __init__(self, vstring=None):
+            self.vstring = str(vstring) if vstring is not None else ""
+            parts = [x for x in self._component_re.split(self.vstring) if x and x != "."]
+            self.version = [int(p) if p.isdigit() else p for p in parts]
+
+        def __str__(self):
+            return self.vstring
+
+        def _cmp_key(self):
+            return tuple((0, p) if isinstance(p, int) else (1, str(p)) for p in self.version)
+
+        def __eq__(self, other):
+            other = other if isinstance(other, LooseVersion) else LooseVersion(other)
+            return self._cmp_key() == other._cmp_key()
+
+        def __lt__(self, other):
+            other = other if isinstance(other, LooseVersion) else LooseVersion(other)
+            return self._cmp_key() < other._cmp_key()
+
+        def __le__(self, other):
+            return self == other or self < other
+
+        def __gt__(self, other):
+            return not self <= other
+
+        def __ge__(self, other):
+            return not self < other
 
 import shared.param_p as param
 from shared.interval_tree import bed_tree_from

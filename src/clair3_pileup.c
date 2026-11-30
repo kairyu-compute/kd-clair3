@@ -140,6 +140,7 @@ void destroy_plp_data(plp_data data, bool gvcf) {
  *
  */
 plp_data calculate_clair3_pileup(const char *region, const bam_fset* bam_set, const char * fasta_path, size_t min_depth, float min_snp_af, float min_indel_af, size_t min_mq, size_t max_indel_length, bool call_snp_only, size_t max_depth, bool gvcf, bool call_ht) {
+    (void)max_depth;
     // extract `chr`:`start`-`end` from `region`
     //   (start is one-based and end-inclusive),
     //   hts_parse_reg below sets return value to point
@@ -161,6 +162,7 @@ plp_data calculate_clair3_pileup(const char *region, const bam_fset* bam_set, co
     htsFile *fp = bam_set->fp;
     hts_idx_t *idx = bam_set->idx;
     sam_hdr_t *hdr = bam_set->hdr;
+    int target_tid = bam_name2id(hdr, chr);
     // setup bam interator
 
     mplp_data *data = xalloc(1, sizeof(mplp_data), "pileup init data");
@@ -222,8 +224,7 @@ plp_data calculate_clair3_pileup(const char *region, const bam_fset* bam_set, co
 
         bool pass_af = false;
 
-        const char *c_name = data->hdr->target_name[tid];
-        if (strcmp(c_name, chr) != 0) continue;
+        if (tid != target_tid) continue;
         if (pos < start) continue;
         if (pos >= end) break;
         n_cols++;
@@ -235,13 +236,17 @@ plp_data calculate_clair3_pileup(const char *region, const bam_fset* bam_set, co
             contiguous_flanking_num++;
         pre_pos = pos;
 
-        memset(dels_f, 0, del_buf_used * sizeof(size_t));
-        memset(dels_r, 0, del_buf_used * sizeof(size_t));
-        del_buf_used = 0;
+        if (del_buf_used > 0) {
+            memset(dels_f, 0, del_buf_used * sizeof(size_t));
+            memset(dels_r, 0, del_buf_used * sizeof(size_t));
+            del_buf_used = 0;
+        }
 
         // we still need this as positions might not be contiguous
-        pileup->major[major_col / featlenclair3] = pos;
-        pileup->minor[major_col / featlenclair3] = 0;
+        size_t col_idx = major_col / featlenclair3;
+        pileup->major[col_idx] = pos;
+        pileup->minor[col_idx] = 0;
+        int32_t *col = pileup->matrix + major_col;
 
         // Allocate insertion counters only for columns with an insertion.
         khash_t(KH_COUNTER) *ins_counts_f = NULL;
@@ -283,13 +288,13 @@ plp_data calculate_clair3_pileup(const char *region, const bam_fset* bam_set, co
             } else {
                 // just a base
                 int base_j = bam1_seqi(bam1_seq(p->b), p->qpos);
-                if bam_is_rev(p->b) { base_j += 16; }
+                if (bam_is_rev(p->b)) { base_j += 16; }
                 base_i = num2countbaseclair3[base_j];
                 depth++;
             }
             // Ambiguous query bases have no count channel.
             if (base_i >= 0)
-                pileup->matrix[major_col + base_i] += 1;
+                col[base_i] += 1;
 
             // handle insertion
             //  - build insert string then hash
@@ -300,75 +305,84 @@ plp_data calculate_clair3_pileup(const char *region, const bam_fset* bam_set, co
                     ins_counts_all = kh_init(KH_COUNTER);
                 }
                 size_t first = p->is_del ? 0 : 1;
-                char* indel = (char*) xalloc(p->indel + 1, sizeof(char), "indel");
-                for (size_t i = 0, j = first; j < p->indel + first; ++i, ++j) {
-                    indel[i] = seq_nt16_str[bam1_seqi(bam1_seq(p->b), p->qpos + j)];
+                size_t ins_len = (size_t)p->indel;
+                char indel_stack[256];
+                char* indel = ins_len < sizeof(indel_stack)
+                    ? indel_stack
+                    : (char*) xalloc(ins_len + 1, sizeof(char), "indel");
+                const uint8_t *seq = bam1_seq(p->b);
+                for (size_t idx = 0, j = first; idx < ins_len; ++idx, ++j) {
+                    indel[idx] = seq_nt16_str[bam1_seqi(seq, p->qpos + j)];
                 }
-                indel[p->indel] = '\0';
+                indel[ins_len] = '\0';
                 if (bam_is_rev(p->b)) {
                     kh_counter_increment(ins_counts_r, indel);
                 } else {
                     kh_counter_increment(ins_counts_f, indel);
                 }
                 kh_counter_increment(ins_counts_all, indel);
-                free(indel);
+                if (indel != indel_stack) {
+                    free(indel);
+                }
             }
         }
 
         // finalise deletions: DS (all) and D1S (best)
         //
-        // forward
-        size_t best_count = 0;
-        size_t all_count = 0;
-        for (size_t i = 0; i < del_buf_used; ++i) {
-            size_t d = dels_f[i];
-            all_count += d;
-            best_count = max(best_count, d);
+        if (del_buf_used > 0) {
+            // forward
+            size_t best_count = 0;
+            size_t all_count = 0;
+            for (size_t i = 0; i < del_buf_used; ++i) {
+                size_t d = dels_f[i];
+                all_count += d;
+                best_count = max(best_count, d);
+            }
+            col[c3_fwd_del_all] = all_count;
+            col[c3_fwd_del_best] = best_count;
+            del_count += all_count;
+            // reverse
+            best_count = 0;
+            all_count = 0;
+            for (size_t i = 0; i < del_buf_used; ++i) {
+                size_t d = dels_r[i];
+                all_count += d;
+                best_count = max(best_count, d);
+            }
+            col[c3_rev_del_all] = all_count;
+            col[c3_rev_del_best] = best_count;
+            del_count += all_count;
         }
-        pileup->matrix[major_col + c3_fwd_del_all] = all_count;
-        pileup->matrix[major_col + c3_fwd_del_best] = best_count;
-        del_count += all_count;
-        // reverse
-        best_count = 0;
-        all_count = 0;
-        for (size_t i = 0; i < del_buf_used; ++i) {
-            size_t d = dels_r[i];
-            all_count += d;
-            best_count = max(best_count, d);
-        }
-        pileup->matrix[major_col + c3_rev_del_all] = all_count;
-        pileup->matrix[major_col + c3_rev_del_best] = best_count;
-        del_count += all_count;
 
         // Empty insertion channels are already zero in the output matrix.
         if (ins_counts_all != NULL) {
             kh_counter_stats_t stats = kh_counter_stats(ins_counts_f);
-            pileup->matrix[major_col + c3_fwd_ins_all] = stats.sum;
-            pileup->matrix[major_col + c3_fwd_ins_best] = stats.max;
+            col[c3_fwd_ins_all] = stats.sum;
+            col[c3_fwd_ins_best] = stats.max;
             ins_count += stats.sum;
             kh_counter_destroy(ins_counts_f);
 
             stats = kh_counter_stats(ins_counts_r);
-            pileup->matrix[major_col + c3_rev_ins_all] = stats.sum;
-            pileup->matrix[major_col + c3_rev_ins_best] = stats.max;
+            col[c3_rev_ins_all] = stats.sum;
+            col[c3_rev_ins_best] = stats.max;
             ins_count += stats.sum;
             kh_counter_destroy(ins_counts_r);
         }
         int offset = pos - ref_start;
         char ref_base = upper_base(ref_seq[offset]);
-        int ref_offset_forward = base2index[ref_base - 'A'];
+        int ref_offset_forward = (ref_base >= 'A' && ref_base <= 'Z') ? base2index[ref_base - 'A'] : 0;
         int ref_offset_reverse = ref_offset_forward + reverse_pos_start;
         char major_alt_base = '\0';
         size_t forward_sum = 0;
         size_t reverse_sum = 0;
         size_t all_alt_count = 0;
         for (size_t i = 0; i < 4; i++) {
-            forward_sum += pileup->matrix[major_col + i];
-            reverse_sum += pileup->matrix[major_col + i + reverse_pos_start];
+            forward_sum += col[i];
+            reverse_sum += col[i + reverse_pos_start];
             if (i == (size_t)ref_offset_forward) {
-                ref_count = pileup->matrix[major_col + i] + pileup->matrix[major_col + i + reverse_pos_start];
+                ref_count = col[i] + col[i + reverse_pos_start];
             } else {
-                size_t current_count = pileup->matrix[major_col + i] + pileup->matrix[major_col + i + reverse_pos_start];
+                size_t current_count = col[i] + col[i + reverse_pos_start];
                 if (current_count > alt_count) {
                     alt_count = current_count;
                     major_alt_base = plp_bases_clair3[i];
@@ -377,8 +391,8 @@ plp_data calculate_clair3_pileup(const char *region, const bam_fset* bam_set, co
             }
         }
 
-        pileup->matrix[major_col + ref_offset_forward] = -(int32_t)forward_sum;
-        pileup->matrix[major_col + ref_offset_reverse] = -(int32_t)reverse_sum;
+        col[ref_offset_forward] = -(int32_t)forward_sum;
+        col[ref_offset_reverse] = -(int32_t)reverse_sum;
 
         // calculate candidate allele frequency and apply filtering
         depth = max(1, depth);
@@ -408,16 +422,21 @@ plp_data calculate_clair3_pileup(const char *region, const bam_fset* bam_set, co
 
             size_t max_alt_length = 64;
             char *alt_info_str = xalloc(max_alt_length, sizeof(char), "alt_info_str");
+            size_t alt_len = (size_t)sprintf(alt_info_str, "%i-%zu-%c-", pos+1, depth, ref_base);
 
-            sprintf(alt_info_str, "%i-%zu-%c-", pos+1, depth, ref_base);
             //snp
             for (size_t i = 0; i < 4; i++) {
-                forward_sum += pileup->matrix[major_col + i];
-                reverse_sum += pileup->matrix[major_col + i + reverse_pos_start];
-                size_t alt_sum = pileup->matrix[major_col + i] + pileup->matrix[major_col + i + reverse_pos_start];
-
-                if (alt_sum > 0 && i != (size_t)ref_offset_forward)
-                    sprintf(alt_info_str + strlen(alt_info_str), "X%c %zu ", plp_bases_clair3[i], alt_sum);
+                size_t alt_sum = (i != (size_t)ref_offset_forward)
+                    ? (size_t)(col[i] + col[i + reverse_pos_start])
+                    : 0;
+                if (alt_sum > 0) {
+                    if (alt_len + 32 >= max_alt_length) {
+                        while (alt_len + 32 >= max_alt_length)
+                            max_alt_length = max_alt_length << 1;
+                        alt_info_str = xrealloc(alt_info_str, max_alt_length * sizeof(char), "alt_info_str");
+                    }
+                    alt_len += (size_t)sprintf(alt_info_str + alt_len, "X%c %zu ", plp_bases_clair3[i], alt_sum);
+                }
             }
             //del
             for (size_t i = 0; i < del_buf_used; i++) {
@@ -425,35 +444,42 @@ plp_data calculate_clair3_pileup(const char *region, const bam_fset* bam_set, co
                 ref_depth -= d;
                 if (d > 0 && i+1 <= max_indel_length) {
                     // 32 bytes is a safe number for integer to string
-                    if (strlen(alt_info_str) + i + 32 >= max_alt_length) {
-                        while (strlen(alt_info_str) + i + 32 >= max_alt_length)
+                    if (alt_len + i + 32 >= max_alt_length) {
+                        while (alt_len + i + 32 >= max_alt_length)
                             max_alt_length = max_alt_length << 1;
-                         alt_info_str = xrealloc(alt_info_str, max_alt_length*sizeof(char), "alt_info_str");
+                        alt_info_str = xrealloc(alt_info_str, max_alt_length * sizeof(char), "alt_info_str");
                     }
-                    sprintf(alt_info_str + strlen(alt_info_str), "D%.*s %zu ", (int)i+1, ref_seq+offset+1, d);
+                    alt_len += (size_t)sprintf(alt_info_str + alt_len, "D%.*s %zu ", (int)i+1, ref_seq+offset+1, d);
                 }
 
             }
-//            //ins
+            //ins
             for (khiter_t k = 0; ins_counts_all != NULL && k != kh_end(ins_counts_all); ++k) {
                 if (kh_exist(ins_counts_all, k)) {
                     const char *key = kh_key(ins_counts_all, k);
                     size_t val = kh_val(ins_counts_all, k);
+                    size_t key_len = strlen(key);
                     ref_depth -= val;
-                    if (strlen(key) <= max_indel_length) {
-                         if (strlen(alt_info_str) + strlen(key) + 32 >= max_alt_length) {
-                             while (strlen(alt_info_str) + strlen(key) + 32 >= max_alt_length)
-                                 max_alt_length = max_alt_length << 1;
-                             alt_info_str = xrealloc(alt_info_str, max_alt_length *sizeof(char), "alt_info_str");
+                    if (key_len <= max_indel_length) {
+                        if (alt_len + key_len + 32 >= max_alt_length) {
+                            while (alt_len + key_len + 32 >= max_alt_length)
+                                max_alt_length = max_alt_length << 1;
+                            alt_info_str = xrealloc(alt_info_str, max_alt_length * sizeof(char), "alt_info_str");
                         }
-                        sprintf(alt_info_str + strlen(alt_info_str), "I%c%s %zu ", ref_base, key, val);
+                        alt_len += (size_t)sprintf(alt_info_str + alt_len, "I%c%s %zu ", ref_base, key, val);
                     }
                 }
             }
 
             // ref
-            if (ref_depth > 0)
-                sprintf(alt_info_str + strlen(alt_info_str), "R%c %i ", ref_base, ref_depth);
+            if (ref_depth > 0) {
+                if (alt_len + 32 >= max_alt_length) {
+                    while (alt_len + 32 >= max_alt_length)
+                        max_alt_length = max_alt_length << 1;
+                    alt_info_str = xrealloc(alt_info_str, max_alt_length * sizeof(char), "alt_info_str");
+                }
+                alt_len += (size_t)sprintf(alt_info_str + alt_len, "R%c %i ", ref_base, ref_depth);
+            }
 
             // update the alternative information for current candidates here
             alt_info_p[candidates_num++] = alt_info_str;

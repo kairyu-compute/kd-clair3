@@ -35,7 +35,11 @@
  *
  */
 
+#if defined(__aarch64__) || defined(__ARM_NEON)
+#include "ssw_neon.h"
+#else
 #include <emmintrin.h>
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>

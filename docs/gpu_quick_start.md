@@ -4,7 +4,7 @@ Starting from v1.2, Clair3 natively supports NVIDIA GPU acceleration. Using a si
 
 The quickest way to run Clair3 on GPU is the pre-built Docker / Singularity image `hkubal/clair3:gpu` (built on CUDA 12.1, bundled with all pre-trained models).
 
-For AMD Instinct GPUs (ROCm on Linux), use the prebuilt image `hkubal/clair3:amd` — see [AMD Instinct (ROCm): prebuilt image](#amd-instinct-rocm-prebuilt-image) below. The Bioconda + ROCm PyTorch route ([Option 4](#option-4-amd-instinct-rocm-prebuilt-clair3-from-bioconda)) and building from source ([Option 5](#option-5-amd-instinct-rocm-build-from-source)) remain supported alternatives.
+For AMD Instinct GPUs (ROCm on Linux), use the prebuilt image `hkubal/clair3:amd` - see [AMD Instinct (ROCm): prebuilt image](#amd-instinct-rocm-prebuilt-image) below. The Bioconda + ROCm PyTorch route ([Option 4](#option-4-amd-instinct-rocm-prebuilt-clair3-from-bioconda)) and building from source ([Option 5](#option-5-amd-instinct-rocm-build-from-source)) remain supported alternatives.
 
 ## Requirements
 
@@ -127,7 +127,7 @@ This is the quickest way onto AMD Instinct: nothing is compiled and all pre-trai
 
 **Requirements**
 
-- The `amdgpu` kernel driver on the host, with the GPU passed through at `docker run`. No system ROCm and no container toolkit are needed — the wheels bundle their own ROCm SDK and the container never uses `/opt/rocm`.
+- The `amdgpu` kernel driver on the host, with the GPU passed through at `docker run`. No system ROCm and no container toolkit are needed - the wheels bundle their own ROCm SDK and the container never uses `/opt/rocm`.
 - Run with `--device=/dev/kfd --device=/dev/dri --group-add=video` (not `--gpus all`).
 
 ```shell
@@ -154,14 +154,14 @@ docker run --rm \
 
 ## Option 4. AMD Instinct (ROCm): prebuilt Clair3 from Bioconda
 
-The quickest way onto AMD Instinct. Installs the prebuilt Clair3 from Bioconda — `libclair3.so`, the pre-trained models, `longphase` and `run_clair3.sh` — and pairs it with ROCm PyTorch. Nothing is compiled, so the image builds in ~2 minutes.
+The quickest way onto AMD Instinct. Installs the prebuilt Clair3 from Bioconda - `libclair3.so`, the pre-trained models, `longphase` and `run_clair3.sh` - and pairs it with ROCm PyTorch. Nothing is compiled, so the image builds in ~2 minutes.
 
 This works because Clair3's CFFI layer is plain C and links nothing from PyTorch, so the prebuilt package runs unchanged against a ROCm torch. All GPU work goes through the `torch.cuda.*` API, which ROCm maps onto HIP, so `--device=cuda:0` and `CUDA_VISIBLE_DEVICES` behave exactly as on NVIDIA.
 
 **Requirements**
 
-- The `amdgpu` kernel driver on the host, with the GPU passed through at `docker run`. No system ROCm is needed — the wheels bundle their own ROCm SDK and the container never uses `/opt/rocm`.
-- A Clair3 release whose GPU scheduler recognises AMD devices. If `--use_gpu` reports that no GPU is available, your Bioconda build predates it — use [Option 5](#option-5-amd-instinct-rocm-build-from-source) instead.
+- The `amdgpu` kernel driver on the host, with the GPU passed through at `docker run`. No system ROCm is needed - the wheels bundle their own ROCm SDK and the container never uses `/opt/rocm`.
+- A Clair3 release whose GPU scheduler recognises AMD devices. If `--use_gpu` reports that no GPU is available, your Bioconda build predates it - use [Option 5](#option-5-amd-instinct-rocm-build-from-source) instead.
 
 ```dockerfile
 FROM ubuntu:24.04
@@ -230,11 +230,11 @@ docker run -it \
 
 Use this when you need the current source tree rather than the latest Bioconda release.
 
-`Dockerfile.amd` uses a plain Ubuntu base (Python 3.12+) and installs PyTorch from AMD's ROCm wheel index (`https://stable.repo.amd.com/rocm/whl-next/`). ROCm and PyTorch are both pinned by build arg and default to ROCm 10.0 with PyTorch 2.13; ROCm 10.1 with PyTorch 2.14 is also on the same index and tested. The build defaults to `gfx950` (MI350X/MI355X); target another GPU with `--build-arg GFX_ARCH=<arch>` (e.g. `gfx942` for MI300X), or pass a comma-separated list to bundle several. The base image — and thus the Python version — is also a build arg: `--build-arg BASE_IMAGE=ubuntu:26.04` targets Python 3.14 (default `ubuntu:24.04` = 3.12), subject to matching wheels being published.
+`Dockerfile.amd` uses a plain Ubuntu base (Python 3.12+) and installs PyTorch from AMD's ROCm wheel index (`https://stable.repo.amd.com/rocm/whl-next/`). ROCm and PyTorch are both pinned by build arg and default to ROCm 10.0 with PyTorch 2.13; ROCm 10.1 with PyTorch 2.14 is also on the same index and tested. The build defaults to `gfx950` (MI350X/MI355X); target another GPU with `--build-arg GFX_ARCH=<arch>` (e.g. `gfx942` for MI300X), or pass a comma-separated list to bundle several. The base image - and thus the Python version - is also a build arg: `--build-arg BASE_IMAGE=ubuntu:26.04` targets Python 3.14 (default `ubuntu:24.04` = 3.12), subject to matching wheels being published.
 
 **Requirements**
 
-- The `amdgpu` kernel driver on the host, with the GPU passed through at `docker run`. No system ROCm is needed — the wheels bundle their own ROCm SDK.
+- The `amdgpu` kernel driver on the host, with the GPU passed through at `docker run`. No system ROCm is needed - the wheels bundle their own ROCm SDK.
 
 ```bash
 # default (gfx950)

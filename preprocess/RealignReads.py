@@ -29,6 +29,15 @@ L_CHAR_STR_EXP = [L_CHAR_STR ** i for i in range(EXP - 1, 0, -1)]
 
 realigner_mod = os.path.join(*(os.path.split(__file__)[:-1] + ('realign/realigner',)))
 dbg_mod = os.path.join(*(os.path.split(__file__)[:-1] + ('realign/debruijn_graph',)))
+_fallback_realign_dir = os.environ.get('KD_CLAIR3_REALIGN_DIR', '')
+if not os.path.isfile(realigner_mod) and _fallback_realign_dir:
+    _cand = os.path.join(_fallback_realign_dir, 'realigner')
+    if os.path.isfile(_cand):
+        realigner_mod = _cand
+if not os.path.isfile(dbg_mod) and _fallback_realign_dir:
+    _cand = os.path.join(_fallback_realign_dir, 'debruijn_graph')
+    if os.path.isfile(_cand):
+        dbg_mod = _cand
 
 realigner = ctypes.cdll.LoadLibrary(realigner_mod)
 dbg = ctypes.cdll.LoadLibrary(dbg_mod)
