@@ -28,7 +28,7 @@
 
 - **`src/medaka_bamiter.{c,h}`, `src/medaka_common.{c,h}`, `src/medaka_khcounter.{c,h}`, and `preprocess/medaka_utils.py`**
   - Provenance: Bundled in upstream `HKU-BAL/Clair3` and originally adapted from `nanoporetech/medaka` (Oxford Nanopore Technologies).
-  - License notice: Historically licensed under MPL-2.0 when forked into Clair3 v0.1-r11; current upstream `nanoporetech/medaka` uses the Oxford Nanopore Technologies PLC. Public License Version 2.0 (an MPL-2.0 derivative). Flagged in `LICENSE_AUDIT.md` for institutional review prior to any public release.
+  - License notice: Historically licensed under MPL-2.0 when forked into Clair3 v0.1-r11; current upstream `nanoporetech/medaka` uses the Oxford Nanopore Technologies PLC. Public License Version 2.0 (an MPL-2.0 derivative). Upstream `HKU-BAL/Clair3` distributes the repository under BSD-3-Clause while retaining medaka attribution notes.
 
 - **`preprocess/realign/ssw.c`, `ssw.h`, `ssw_cpp.cpp`, and `ssw_cpp.h` (SSW Library)**
   - Copyright: Copyright (c) 2012-2015 Boston College (Mengyao Zhao, Wan-Ping Lee)
